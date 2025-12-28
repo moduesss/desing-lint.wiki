@@ -15,8 +15,8 @@ Design Lint is a Figma plugin that runs a TypeScript lint engine over the curren
 
 ## Where to read next
 - Architecture: `Architecture.md`
-- Scan pipeline: `Scan‐Pipeline.md`
-- Data model: `Data‐Model‐(Finding).md`
+- Scan pipeline: `Scan-Pipeline.md`
+- Data model: `Data-Model.md`
 - Rules: `Rules.md`
-- Grouping & UI rendering: `Grouping‐&‐UI‐Rendering.md`
-- Development guide: `Development‐Guide.md`
+- Grouping & UI rendering: `Grouping-&-UI.md`
+- Development guide: `Development-Guide.md`
