@@ -1,90 +1,33 @@
 # Grouping & UI Rendering
 
-Grouping and rendering are performed entirely in the UI layer.
+Grouping is UI-only. The runtime ships a `LintReport`; the UI filters, sorts, and groups findings without changing their content or aggregation.
 
-Grouping always happens AFTER filtering.
+## Processing order
+- Receive `RULES` (startup) and `RESULTS` (after scans/exports).
+- Apply UI filters: severity toggles (`error`/`warn`/`info`) and category toggles (duplicate/mixed/instance via rule metadata).
+- Sort filtered findings by rule priority (from metadata) while keeping original order stable within the same priority.
+- Group via `groupByPageAndComponent`.
+- Render page tabs → component cards → findings (including `items` where present).
 
----
-
-## Processing Order
-
-1. Receive raw Finding[] from the main process
-2. Filter by:
-   - severity (error / warn / info)
-   - rule (duplicate / mixed / instance)
-3. Group filtered findings
-4. Render grouped results
-
----
-
-## Grouping Logic
-
-Grouping is implemented in `groupByPageAndComponent`.
-
----
-
-### Level 1 — Page
-
-Derived from the first segment of the path field.
-
-Logic:
-- split path by " / "
-- take the first segment
-
-Fallback:
-- "No page"
-
----
-
-### Level 2 — Component
-
-Derived from the component field.
-
-Fallback:
-- "No component"
-
----
-
-## Grouped Data Shape
+## Grouping logic (`groupByPageAndComponent`)
+- **Page key**: `finding.page` trimmed; fallback `"Без страницы"`. Pages are sorted alphabetically.
+- **Component key**: `finding.component` if present; otherwise the last segment of `path`; fallback `"Без компонента"`. Components are sorted alphabetically within a page.
+- **Findings order**: preserved from the filtered+sorted list passed into grouping.
+- **Shape**:
 ```ts
-    PageGroup[] = [
-      {
-        page: string,
-        components: [
-          {
-            name: string,
-            findings: Finding[]
-          }
-        ]
-      }
-    ]
+type ComponentGroup = { name: string; findings: Finding[] };
+type PageGroup = { page: string; components: ComponentGroup[] };
 ```
 
----
+## Rendering behavior
+- Page tabs show the number of filtered findings in that page; only the active page is expanded.
+- Component cards display counts and per-severity chips based on their own findings.
+- Findings render the message, hints (rule title + severity label), path badge if present, and severity badge. `nodeId` shows a "Show" button. `items` render as nested badges with highlight buttons for each related node.
+- Placeholders ensure findings without page/component/path still appear under fallback buckets.
 
-## UI Hierarchy
+## Counters and totals
+- The status bar totals come from the `LintReport.totals` provided by the runtime (or recomputed from the full results if a report lacks totals). Filters do not change these numbers.
+- Grouped counts (page/component badges) reflect the currently filtered findings only.
 
-1. Page panel
-   - collapsible
-   - displays total number of findings inside the page
-
-2. Component card
-   - component name
-   - findings count
-   - severity chips (error / warn / info)
-
-3. Finding row
-   - message (title)
-   - severity hint text
-   - path badge
-   - severity badge
-   - “Show” button (if nodeId exists)
-
----
-
-## Counters
-
-All counters in the UI are calculated from:
-- already filtered findings
-
-Original scan totals are NOT used for rendering counters.
+## Decoupling from rule aggregation
+- Rule implementations decide when multiple nodes belong to one finding (`items`). The UI never merges or splits findings; grouping is purely organizational (page → component → finding).

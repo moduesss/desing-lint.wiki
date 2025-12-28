@@ -1,32 +1,22 @@
-# Design Lint — Figma Plugin
+# Design Lint
 
-Design Lint is a Figma plugin that scans design files for common structural
-and design-system issues, such as:
+Design Lint is a Figma plugin that runs a TypeScript lint engine over the current document to catch structural breakage and drift in components.
 
-- duplicate components;
-- mixed styles (fills, strokes, text styles);
-- instance inconsistencies;
-- detached or modified instances.
+## What it solves
+- Surfaces unreadable variable bindings and component property definitions before they silently diverge.
+- Spots component duplication (semantic duplicates via design system configuration and structural clones).
+- Calls out risky text styling (mixed font families, mixed color/decoration) and instance hygiene issues (detached instances, optional size overrides).
+- Keeps totals and highlighting consistent so teams can navigate fixes in large files.
 
-The plugin follows a **lint-style architecture**:
-scan → collect findings → filter → group → render.
+## Who this wiki is for
+- Plugin and rule developers who maintain the lint engine and UI.
+- Design system engineers configuring semantic component groups for duplicate detection.
+- Contributors who need an accurate view of runtime behavior (the code is the source of truth).
 
----
-
-## Core Principles
-
-- 🔹 Single source of truth — `Finding[]`
-- 🔹 No business logic in UI rendering
-- 🔹 Filtering happens **before** grouping
-- 🔹 Grouping is deterministic and UI-only
-
----
-
-## Wiki Navigation
-
-- [Architecture](./Architecture)
-- [Scan Pipeline](./Scan-Pipeline)
-- [Data Model (Finding)](./Data-Model-(Finding))
-- [Grouping & UI Rendering](./Grouping-&-UI-Rendering)
-- [Rules](./Rules)
-- [Development Guide](./Development-Guide)
+## Where to read next
+- Architecture: `Architecture.md`
+- Scan pipeline: `Scan‐Pipeline.md`
+- Data model: `Data‐Model‐(Finding).md`
+- Rules: `Rules.md`
+- Grouping & UI rendering: `Grouping‐&‐UI‐Rendering.md`
+- Development guide: `Development‐Guide.md`

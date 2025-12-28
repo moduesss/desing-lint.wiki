@@ -1,106 +1,62 @@
-# Data Model — Finding
+# Data Model - Finding
 
-`Finding` is the core data structure of the entire Design Lint plugin.
-All scanning, filtering, grouping, and rendering logic is built around this type.
+Findings and lint reports are the single source of truth for everything rendered in the UI. The shapes below come directly from `src/utils/types.ts`.
 
----
+## Type definitions
+```ts
+export type LintLevel = 'structural' | 'stylistic' | 'ds';
 
-## Type Definition
+export type Finding = {
+  id: string;
+  ruleId: string;
+  level: LintLevel;
+  severity: 'error' | 'warn' | 'info';
+  message: string;
+  page?: string;
+  path?: string;
+  component?: string;
+  nodeId?: string;
+  items?: Array<{
+    label: string;
+    nodeId: string;
+    path?: string;
+    page?: string;
+  }>;
+};
 
-TypeScript definition (for reference):
+export type Totals = {
+  total: number;
+  errors: number;
+  warns: number;
+  infos: number;
+};
 
-    type Finding = {
-      id: string;
-      severity: 'error' | 'warn' | 'info';
-      message: string;
-      path?: string;
-      component?: string;
-      nodeId?: string;
-    };
+export type LintReport = {
+  startedAt: number;
+  finishedAt: number;
+  totals: Totals;
+  findings: Finding[];
+};
+```
 
----
+## Field meaning
+- `id`: unique within a scan, generated as `<ruleId>:<running index>` in scan order. Used for React keys and stable ordering.
+- `ruleId`: stable rule identifier matching `RuleDefinition.id` and the implementation in `RULE_IMPLEMENTATIONS`.
+- `level`: lint level from the rule definition (`structural`, `stylistic`, `ds`); unaffected by severity overrides.
+- `severity`: resolved per rule after config overrides. Totals are derived from this value.
+- `message`: rule-generated text shown in the UI.
+- `page`: page name detected by helpers; if absent, the UI falls back to a placeholder ("Без страницы").
+- `path`: full hierarchy string (`Page / Frame / Node`). Used for grouping fallback and display.
+- `component`: logical grouping label. For example, a semantic component id (`component-true-duplicate`) or a component name used as the anchor for structural duplicates.
+- `nodeId`: primary node to highlight for this finding. Some aggregated findings omit it and expose highlightable `items` instead.
+- `items`: optional list of related nodes when one finding represents multiple nodes (e.g., structural duplicates). Each item carries its own `nodeId`, optional `path` and `page`, and a display `label`.
 
-## Field Descriptions
+## Aggregation semantics
+- Totals count findings, not `items`. A single finding with many `items` still increments totals by one.
+- Rule implementations choose whether to aggregate. Most rules emit one finding per node; `component-structural-duplicate` emits one finding per duplicate group with multiple `items`.
+- The UI never re-aggregates findings; it only groups them for navigation.
 
-### id
-
-Unique identifier of the finding.
-
-Used for:
-- stable ordering;
-- React list keys.
-
-IDs are generated sequentially during scan execution.
-
----
-
-### severity
-
-Defines the criticality level of the issue.
-
-Possible values:
-- error — critical issue
-- warn — requires attention
-- info — informational notice
-
-Used by:
-- severity filters;
-- counters;
-- visual badges and hints.
-
----
-
-### message
-
-Human-readable description of the issue.
-
-Displayed as:
-- the main title of a finding;
-- the primary explanation for the user.
-
-The message should clearly explain:
-- what is wrong;
-- why it matters.
-
----
-
-### path
-
-Represents the node path in the Figma document hierarchy.
-
-Format:
-- Page / Frame / … / Node
-
-Used for:
-- grouping findings by page;
-- showing context in the UI;
-- helping users locate the issue.
-
-If missing, the finding is grouped under “No page”.
-
----
-
-### component
-
-Optional component name related to the finding.
-
-Used as:
-- the second-level grouping key in the UI.
-
-Examples:
-- master component name (for instances);
-- duplicated component name.
-
-If not provided, the UI groups the finding under “No component”.
-
----
-
-### nodeId
-
-Figma node ID associated with the finding.
-
-Used to:
-- highlight the node in the editor;
-- scroll and zoom into view when the user clicks “Show”.
-
-If omitted, the “Show” button is not rendered.
+## LintReport lifecycle
+- `startedAt` and `finishedAt` capture the wall-clock time around `runLint`.
+- `findings` hold the full payload returned by each rule implementation after severity resolution.
+- `totals` are computed from resolved severities in `runLint` (or recomputed in the UI if a report arrives without totals, though the runtime currently always fills them).
