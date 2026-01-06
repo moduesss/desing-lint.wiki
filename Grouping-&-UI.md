@@ -1,33 +1,48 @@
 # Grouping & UI Rendering
 
-Grouping is UI-only. The runtime ships a `LintReport`; the UI filters, sorts, and groups findings without changing their content or aggregation.
+The UI receives a `LintReport` and renders findings. It never re-runs rules or mutates findings.
 
-## Processing order
-- Receive `RULES` (startup) and `RESULTS` (after scans/exports).
-- Apply UI filters: severity toggles (`error`/`warn`/`info`) and category toggles (duplicate/mixed/instance via rule metadata).
-- Sort filtered findings by rule priority (from metadata) while keeping original order stable within the same priority.
-- Group via `groupByPageAndComponent`.
-- Render page tabs → component cards → findings (including `items` where present).
+## UI structure
+- Entry: `ui/main.tsx` -> `ui/App.tsx`.
+- Components: `ui/components/*` (Header, Results, StatusBar, QuickFilters).
+- Hooks: `ui/hooks/*` (message handling, filtering, grouping).
+- Lib:
+  - `ui/lib/i18n/translations.ts` (UI text labels).
+  - `ui/lib/findings/grouping.ts` (page/component grouping).
+  - `ui/lib/format/finding.ts` and `ui/lib/format/report.ts` (Slack/Jira formatting helpers).
+  - `ui/lib/plugin/messages.ts` (message types + totals defaults).
+  - `ui/lib/types/lint.ts` (shared types from `src/utils/types.ts`).
 
-## Grouping logic (`groupByPageAndComponent`)
-- **Page key**: `finding.page` trimmed; fallback `"Без страницы"`. Pages are sorted alphabetically.
-- **Component key**: `finding.component` if present; otherwise the last segment of `path`; fallback `"Без компонента"`. Components are sorted alphabetically within a page.
-- **Findings order**: preserved from the filtered+sorted list passed into grouping.
-- **Shape**:
-```ts
-type ComponentGroup = { name: string; findings: Finding[] };
-type PageGroup = { page: string; components: ComponentGroup[] };
-```
+## Message contract (UI <-> plugin)
+- Types live in `src/utils/types.ts` and are re-exported in `ui/lib/types/lint.ts`.
+- `ui/hooks/usePluginMessages.ts` handles `PluginToUi` messages (`STATUS`, `RESULTS`, `RULES`, `APPEND_LOG`).
+- UI sends `UiToPlugin` messages via `parent.postMessage` (`RUN_SCAN`, `HIGHLIGHT`, `EXPORT_JSON`).
 
-## Rendering behavior
-- Page tabs show the number of filtered findings in that page; only the active page is expanded.
-- Component cards display counts and per-severity chips based on their own findings.
-- Findings render the message, hints (rule title + severity label), path badge if present, and severity badge. `nodeId` shows a "Show" button. `items` render as nested badges with highlight buttons for each related node.
-- Placeholders ensure findings without page/component/path still appear under fallback buckets.
+## i18n and rule copy
+- UI strings are stored in `ui/lib/i18n/translations.ts`.
+- Rule copy lives in `src/rules/copy/en.ts` and `src/rules/copy/ru.ts` and is imported in `ui/App.tsx` via `ruleCopyByLang`.
+- Rule copy is used to render titles, descriptions, rationale, and templated messages (see `ui/components/Results/utils.ts`).
 
-## Counters and totals
-- The status bar totals come from the `LintReport.totals` provided by the runtime (or recomputed from the full results if a report lacks totals). Filters do not change these numbers.
-- Grouped counts (page/component badges) reflect the currently filtered findings only.
+## Filtering and ordering
+- Severity filters: `ui/hooks/useSeverityFilters.ts`.
+- Rule-category filters: `ui/hooks/useRuleFilters.ts` and `ui/hooks/useFilteredFindings.ts`.
+  - Filtering uses `RuleMeta.metadata.category` from `RULE_META`.
+- Ordering: `ui/hooks/useGroupedFindings.ts` sorts by `RuleMeta.metadata.priority` while preserving original scan order for ties.
 
-## Decoupling from rule aggregation
-- Rule implementations decide when multiple nodes belong to one finding (`items`). The UI never merges or splits findings; grouping is purely organizational (page → component → finding).
+## Grouping logic
+`ui/lib/findings/grouping.ts` groups findings by page and component:
+- Page key: `finding.page` (trimmed) or `"Без страницы"`.
+- Component key: `finding.component`, else the last segment of `finding.path`, else `"Без компонента"`.
+- Sorting: pages and components are alphabetical; finding order is preserved.
+
+## Results rendering
+- `ui/components/Results/Results.tsx` renders page tabs and component sections.
+- `ComponentSection` renders per-component counts and severity chips.
+- `FindingItem` renders a finding with explanation toggles, copy actions, and highlight buttons.
+  - Highlight uses `nodeId` (or `items` for aggregated findings).
+  - Copy actions use `ui/lib/format/finding.ts` and `ui/lib/utils/copy.ts`.
+
+## Export and copy
+- Export button triggers `EXPORT_JSON` (handled in `src/code.ts`).
+- Copy-to-Slack/Jira per-finding uses `formatSlackFinding` / `formatJiraFinding`.
+- Report-level formatting helpers live in `ui/lib/format/report.ts`.

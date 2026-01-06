@@ -1,28 +1,98 @@
 # Development Guide
 
-This guide reflects the current architecture: the runtime (`src/code.ts` and `src/lint/*`) owns scanning, while the React UI renders whatever the runtime emits. The source of truth is the TypeScript code.
+This guide reflects the current code structure. All paths below are real and mapped to the repository.
+
+## Local build and dev workflow
+The plugin is built into `dist/`, which is referenced by `manifest.json` (`main: dist/code.js`, `ui: dist/ui.html`).
+
+### Scripts (from `package.json`)
+- `npm run dev`
+  - Cleans `dist/`, builds UI and code once, then starts watchers.
+  - Runs `vite build --watch` for the UI and `esbuild.config.mjs --watch` for the runtime.
+- `npm run build`
+  - `vite build` -> produces `dist/ui.js` + `dist/design-lint.css`.
+  - `scripts/make-inline-ui.mjs` -> inlines JS/CSS into `dist/ui.html`.
+  - `esbuild.config.mjs` -> bundles `src/code.ts` into `dist/code.js` and inlines `dist/ui.html` for `figma.showUI`.
+- `npm run typecheck`
+  - Runs `tsc --noEmit` for the whole project.
+- `npm run check:rules`
+  - Bundles and compares `RULE_META` vs `RULE_IMPLEMENTATIONS` to ensure rule ids match.
+- `npm run check:rulecopy`
+  - Validates `src/rules/copy/en.ts` and `src/rules/copy/ru.ts` against `RULE_META` and required fields.
+- `npm run sanity:engine`
+  - Bundles `runLint` and executes it against a stub `figma` environment to confirm report shape.
+
+### Build pipeline detail
+```
+vite build (ui/ -> dist/ui.js + dist/design-lint.css)
+  -> scripts/make-inline-ui.mjs (dist/ui.html)
+  -> esbuild.config.mjs (src/code.ts -> dist/code.js)
+```
 
 ## Adding a rule
-1. **Create a definition** in `src/lint/rules.ts` with a stable `id`, `level` (`structural` | `stylistic` | `ds`), `defaultSeverity` (`error` | `warn` | `info` | `off`), `title`, `description`, `rationale`, `whenTriggered`, optional `notes`, and `metadata` (`category`, `priority`, `labels`). Metadata powers UI grouping/quick filters; choose a `category` that matches existing filters (`duplicate`, `mixed`, `instance`, `other`).
-2. **Implement the evaluator** in `src/scan/implementations/<name>.ts` using `RuleEvaluator`. Return `FindingDraft[]` (everything except `id`, `ruleId`, `level`, `severity` is filled). Use helpers from `shared.ts` such as `getPageName`, `getComponentKey`, `resolveMainComponent`, `isNodeUnsafe`, and `markNodeUnsafe` to keep behavior consistent and fail-soft.
-3. **Register the implementation** in `src/scan/index.ts` by mapping the rule id to the evaluator in `RULE_IMPLEMENTATIONS`. If the rule is not registered, `runLint` will skip it even if the definition exists.
-4. **(Optional) UI strings**: add user-facing titles/messages to `ui/lib/i18n/translations.ts` for better display. Without this, the UI falls back to metadata in the definition.
+All rules live under `src/rules/`.
 
-## Implementation patterns
-- Use `FindingDraft` so the engine can inject `ruleId`, `level`, and resolved `severity`. Do not set these manually.
-- Include `nodeId` whenever highlighting is meaningful. For aggregated relationships, prefer one finding with an `items` array of related nodes (see `component-structural-duplicate`).
-- Always consult `isNodeUnsafe` before deep inspection. If an API call throws, catch it and call `markNodeUnsafe` so `broken-variable-binding` can surface it and other rules avoid cascading failures.
-- Prefer helpers that encapsulate async Figma APIs (`resolveMainComponent`, variable access helpers) rather than direct property access; they already handle optional async methods.
-- Use `component` when the finding should be grouped under a logical component/semantic id. Use `path` from `getNodePath` for human-readable context.
+1. **Add RuleMeta** in `src/rules/meta.ts`.
+   - Add a new entry in `RULE_META` with `id`, `level`, `defaultSeverity`, and `metadata`.
+   - `RuleId` is derived from this list, so the id becomes part of the type system.
+2. **Implement evaluator** in `src/rules/implementations/<ruleName>.ts`.
+   - Use `RuleEvaluator` and return `FindingDraft[]`.
+   - Use `isNodeUnsafe`/`safeAccess` to avoid cascading Figma API failures.
+3. **Register the evaluator** in `src/rules/index.ts`.
+   - Add the `RuleId` -> evaluator mapping in `RULE_IMPLEMENTATIONS`.
+4. **Add rule copy** in `src/rules/copy/en.ts` and `src/rules/copy/ru.ts`.
+   - Required fields: `title`, `description`, `rationale`, `whenTriggered`, `message`.
+5. **Run checks**:
+   - `npm run check:rules`
+   - `npm run check:rulecopy`
 
-## Async and Figma API constraints
-- `runScan` loads all pages via `loadAllPagesAsync` when available, but rule implementations should still be defensive against missing nodes/components.
-- Many Figma APIs are async or can throw (variables, component properties). Avoid unbounded parallel calls; iterate deterministically as `broken-variable-binding` does.
-- `resolveMainComponent` supports both async and sync APIs; prefer it over `instance.mainComponent`.
+### Evaluator template
+```ts
+import type { RuleEvaluator, FindingDraft } from '../../figma';
+import { getPageName, getNodePath, isNodeUnsafe } from '../../figma';
 
-## Common mistakes to avoid
-- Forgetting to register a new rule in `RULE_IMPLEMENTATIONS` or to supply metadata in `RULE_DEFINITIONS`.
-- Ignoring lint levels and severities: the engine decides enablement based on `level` and config; do not hardcode severity inside a rule.
-- Assuming one finding per node. Use `items` when a single issue spans multiple nodes; totals count findings, not items.
-- Coupling to names for duplicate detection. Current duplicate logic is structural or configuration-driven; avoid name-based heuristics.
-- Running rule logic on nodes marked unsafe, which can rethrow the same API errors and hide the root cause reported by `broken-variable-binding`.
+export const myRule: RuleEvaluator = ({ root }) => {
+  const findings: FindingDraft[] = [];
+  const nodes = root.findAll(() => true);
+
+  for (const node of nodes) {
+    if (isNodeUnsafe(node)) continue;
+    // ... inspect node, push findings
+    findings.push({
+      message: 'Example rule message',
+      page: getPageName(node),
+      path: getNodePath(node),
+      nodeId: node.id,
+    });
+  }
+
+  return findings;
+};
+```
+
+### Rule safety constraints (from code)
+- **No name-based heuristics for semantic checks**. `RULE_META` explicitly notes this for `component-true-duplicate` and `component-structural-duplicate`.
+- **Fail-soft by default**. Use `safeAccess` and `isNodeUnsafe` to avoid throwing inside evaluators.
+- **Do not call `figma.loadAllPagesAsync()` inside rules**. The engine handles this in `src/lint/engine.ts`.
+
+## CI and quality gates
+CI is defined in `.github/workflows/ci.yaml` and runs on every push/PR to `master`.
+
+### Steps executed
+- `npm ci`
+- `npm run typecheck`
+- `npm run build`
+- `npm run check:rules`
+- `npm run check:rulecopy`
+- `npm run sanity:engine`
+
+### Quality gates
+A change is accepted only if all of the above steps pass. These checks guarantee:
+- Type safety across runtime and UI.
+- A reproducible build pipeline.
+- Rule definitions, implementations, and copy stay in sync.
+- The lint engine can execute with a minimal Figma stub.
+
+### Adding new checks
+- Add a new script in `package.json`.
+- Wire it into `.github/workflows/ci.yaml` in the same job.

@@ -1,37 +1,39 @@
 # Scan Pipeline
 
-Scanning is initiated from the UI and executed inside the Figma runtime (`src/code.ts`). The pipeline below reflects the current TypeScript implementation.
+Scanning is initiated from the UI and executed inside the Figma runtime (`src/code.ts`). This page mirrors the current TypeScript flow.
 
 ## Startup
-- `figma.showUI` loads the React UI.
-- The runtime immediately posts `RULES` with `RULE_DEFINITIONS` so the UI can render metadata before any scan.
-- The UI attaches a message handler to receive `STATUS`, `RESULTS`, `RULES`, and `APPEND_LOG` events and keeps local copies of rules and totals.
+- `figma.showUI` loads `dist/ui.html`.
+- The runtime immediately posts `RULES` with `RULE_META` so the UI can render metadata before scanning.
+- The UI listens to `PluginToUi` events via `window.onmessage` (see `ui/hooks/usePluginMessages.ts`).
+
+## Message contract
+The message types live in `src/utils/types.ts` and are re-exported to the UI via `ui/lib/types/lint.ts` and `ui/lib/plugin/messages.ts`.
 
 ## Running a scan
-1. User clicks "Run Scan" → UI sends `{ type: 'RUN_SCAN' }` to the plugin.
-2. Runtime `runScan` posts `STATUS: scanning`, logs the start, and calls `lintDocument()`.
-3. `lintDocument` loads all pages via `loadAllPagesAsync` when available, then calls `runLint(figma.root, currentConfig)`.
-4. `runLint`:
-   - normalizes config against `DEFAULT_LINT_CONFIG` and calls `resetUnsafeNodes()`;
-   - iterates `RULE_DEFINITIONS` in order, skipping rules disabled by level overrides or with severity `off`;
-   - executes the matching evaluator from `RULE_IMPLEMENTATIONS`;
-   - converts each `FindingDraft` into a `Finding` with resolved severity/level, assigns an id, and accumulates totals;
-   - returns a `LintReport` with `startedAt`, `finishedAt`, `totals`, and `findings`.
-5. Runtime caches `lastReport`, posts `RESULTS` with `{ report, rules: RULE_DEFINITIONS }`, then posts `STATUS: completed`.
-6. Any thrown error is caught; the runtime logs it, notifies the user, and posts `STATUS: error` (no `RESULTS` in that case).
+1. UI sends `{ type: 'RUN_SCAN' }` via `parent.postMessage` (see `ui/App.tsx`).
+2. Runtime `runScan` posts `STATUS: scanning`, logs the start, and calls `lintDocument()` (`src/code.ts`).
+3. `lintDocument()` calls `runLint(figma.root, currentConfig)` (`src/lint/engine.ts`).
+4. `runLint` performs:
+   - `resetUnsafeNodes()` to clear previous scan state.
+   - `ensurePagesLoaded()` which calls `figma.loadAllPagesAsync()` before any traversal.
+   - config normalization against `DEFAULT_LINT_CONFIG` (`src/lint/config.ts`).
+   - iteration over `RULE_META` in order, resolving enablement and severity per rule.
+   - execution of the matching evaluator from `RULE_IMPLEMENTATIONS`.
+   - conversion of each `FindingDraft` to a `Finding` with resolved severity, id, and rule metadata.
+   - fail-soft handling: if an evaluator throws, a `engine-rule-failure` finding is added and the scan continues.
+5. `runScan` caches the report in `lastReport`, posts `RESULTS`, then `STATUS: completed`.
+6. Errors at the scan level are caught; the runtime logs, notifies the user, and posts `STATUS: error`.
 
-## LintReport lifecycle
-- `startedAt` is captured before the first rule runs; `finishedAt` is captured after the last rule completes.
-- Totals are derived from resolved severities in the report, not from UI filters.
-- The latest successful report is kept in memory (`lastReport`) for highlighting and export.
-
-## Events sent to the UI
-- `RULES`: once at startup.
-- `STATUS`: `scanning` at start, `completed` after success (including export), `error` on failure.
-- `RESULTS`: emitted after a successful scan or export; always includes the full `LintReport` and `RULE_DEFINITIONS`.
+## Dynamic-page invariant
+`manifest.json` sets `documentAccess: "dynamic-page"`. The engine must call `figma.loadAllPagesAsync()` on every scan before any traversal. Rule implementations must not call it or cache page state.
 
 ## Export flow
-- UI sends `{ type: 'EXPORT_JSON' }`.
-- Runtime reuses `lastReport` or runs `lintDocument()` if none exists.
-- The payload `{ report, rules }` is stringified for logging; the user is notified in Figma.
-- After export, the runtime reposts `RESULTS` and `STATUS: completed` so the UI stays in sync. JSON is not written to disk; it appears in the UI log.
+1. UI sends `{ type: 'EXPORT_JSON' }`.
+2. Runtime uses `lastReport` or runs a fresh lint if missing.
+3. Payload `{ report, rules }` is stringified and logged via `APPEND_LOG`.
+4. `figma.createNodeFromSvg('<svg/>')` is called before logging (see `src/code.ts`).
+5. Runtime posts `RESULTS` and `STATUS: completed` to keep UI state in sync.
+
+## Highlight flow
+UI sends `{ type: 'HIGHLIGHT', nodeId }`. The runtime loads pages if needed, resolves the node, switches pages, and selects it (see `src/code.ts`).
